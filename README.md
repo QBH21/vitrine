@@ -26,6 +26,12 @@ on a 1.3 GB TV and from **599 → 974 MB** on a 1.7 GB Google TV.
 - **Your apps first:** pin up to six apps as tiles, everything else one press away under *All apps*, plus
   **search as you type**.
 - **Remote-first:** clean focus ring, hold OK (or Menu) for options: pin, unpin, app info, uninstall.
+- **Settings and Sources panel:** a quick-settings panel in the top corner, over whatever is playing: shortcuts
+  into the TV's settings, a volume row, and a **Sources** page that lists the TV's inputs (HDMI, AV, antenna) with
+  what's plugged in, including HDMI-CEC device names. A **Source** button sits in the top bar.
+- **Network page:** Ethernet or Wi-Fi with the IP address, a Wi-Fi switch, and nearby networks you can join
+  with the on-screen keyboard (see [the location note](#remote-buttons-and-wi-fi-optional)).
+- **Optional remote buttons:** the remote's own **Settings** and **Input** buttons can open Vitrine's panel.
 - **Wallpapers:** Bloom, Cyan, Red and Grey, painted on the TV once, so there's no blur cost.
 - **Light by design:** Kotlin + Jetpack Compose, two libraries, no network access, no analytics, no ads.
 - **Works on locked TVs:** an optional Home-button redirect makes Vitrine the home screen even where the stock
@@ -50,6 +56,33 @@ on a 1.3 GB TV and from **599 → 974 MB** on a 1.7 GB Google TV.
 |---|---|---|
 | **Redirect** (keeps the stock launcher) | `adb shell settings put secure enabled_accessibility_services io.github.qbh21.vitrine/io.github.qbh21.vitrine.HomeRedirectService` and `adb shell settings put secure accessibility_enabled 1` | The stock launcher keeps running and flashes for a moment |
 | **Replace** (leanest) | Android TV: `adb shell pm disable-user --user 0 com.google.android.tvlauncher`. Google TV: disable `com.google.android.apps.tv.launcherx` **and** `com.google.android.tungsten.setupwraith` (otherwise the setup wizard takes over the Home button) | Saves 30–145 MB of RAM; undo with `pm enable` |
+
+### Remote buttons and Wi-Fi (optional)
+
+**Settings and Input buttons.** On many TVs these are "global keys" that go straight to the maker's menus, so no
+app ever sees them. Vitrine's `RemoteKeysService` (an accessibility service that only looks at those two key
+codes and can't read the screen) turns them into Vitrine's panel, in every app:
+
+```bash
+adb shell settings put secure enabled_accessibility_services io.github.qbh21.vitrine/io.github.qbh21.vitrine.RemoteKeysService
+adb shell settings put secure accessibility_enabled 1
+```
+
+Using the Home-button redirect as well? Put both in one list, separated by `:`. To get the TV's own menus back,
+turn it off in **Settings → Accessibility**, or `adb shell settings delete secure enabled_accessibility_services`.
+
+**Nearby Wi-Fi networks.** Android only shows Wi-Fi scans to apps that have location permission while the TV's
+location setting is on. To list and join networks inside Vitrine:
+
+```bash
+adb shell pm grant io.github.qbh21.vitrine android.permission.ACCESS_FINE_LOCATION
+adb shell cmd location set-location-enabled true
+```
+
+On TVs without GPS, Google Play services then asks you to accept its location service, and turns location off
+again if you decline. Without location, the Network page still shows the connection, the IP address and the
+Wi-Fi switch, and **Choose a network** opens the TV's own Wi-Fi list. Vitrine targets Android 9 for this page:
+it's the last target that Android still lets switch Wi-Fi and join networks.
 
 ## Add AirPlay to your TV
 

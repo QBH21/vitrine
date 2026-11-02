@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.media.tv.TvInputManager
 import android.net.Uri
 import android.provider.Settings
 import android.text.format.DateFormat
@@ -30,6 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -61,6 +66,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,7 +87,7 @@ import java.util.Locale
 import android.graphics.Canvas as AndroidCanvas
 
 // Vitrine: live tiles in frosted glass over a bloom wallpaper.
-// Built from concepts/windows-rt-2026.html; sizes are that mockup's pixels / 2 (the TV is 1080p at 2x).
+// Sizes are the design mockup's pixels / 2 (the TV is 1080p at 2x).
 
 private val Text = Color(0xFFF4F6FB)
 private val Muted = Color(0xADE8EEFA)
@@ -346,8 +356,14 @@ private fun Header(now: Long, onSearch: () -> Unit) {
                     BasicText("Search apps", Modifier.padding(start = 6.dp), style = text(11f, color = Muted))
                 }
             }
-            PillIcon(R.drawable.pk_wifi, "Wi-Fi") { open(context, Intent(Settings.ACTION_WIFI_SETTINGS)) }
-            PillIcon(R.drawable.pk_gear, "Settings") { open(context, Intent(Settings.ACTION_SETTINGS)) }
+            GlassBox(78.dp, 28.dp, Modifier, { PanelActivity.open(context, PanelActivity.SOURCES) }, corner = 14.dp, focusScale = 1.06f) {
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.pk_source), null, Modifier.size(13.dp), colorFilter = ColorFilter.tint(Text))
+                    BasicText("Source", Modifier.padding(start = 6.dp), style = text(11f))
+                }
+            }
+            PillIcon(R.drawable.pk_wifi, "Network") { PanelActivity.open(context, PanelActivity.NETWORK) }
+            PillIcon(R.drawable.pk_gear, "Settings") { PanelActivity.open(context, PanelActivity.SETTINGS) }
             Column(Modifier.padding(start = 5.dp), horizontalAlignment = Alignment.End) {
                 BasicText(name, style = text(11f))
                 BasicText("Android TV", style = text(8.5f, color = Muted))
@@ -562,9 +578,8 @@ private fun ago(time: Long, now: Long): String =
 @Composable
 private fun AppList(
     title: String, subtitle: String?, apps: List<AppEntry>, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit,
-    focusList: Boolean = true, header: (@Composable () -> Unit)? = null,
+    focusList: Boolean = true, firstFocus: FocusRequester = remember { FocusRequester() }, header: (@Composable () -> Unit)? = null,
 ) {
-    val firstFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().padding(top = 32.dp)) {
         Row(Modifier.padding(start = 48.dp), verticalAlignment = Alignment.Bottom) {
             BasicText(title, style = text(28f, FontWeight.Light))
@@ -603,9 +618,11 @@ private fun SearchScreen(apps: List<AppEntry>, onOpen: (AppEntry) -> Unit, onMen
     var query by remember { mutableStateOf("") }
     val results = remember(apps, query) { if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) } }
     val focus = remember { FocusRequester() }
+    val firstResult = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
-    AppList("Search", if (query.isBlank()) "all apps" else "${results.size} found", results, onOpen, onMenu, focusList = false) {
+    val toResults = { if (results.isNotEmpty()) { keyboard?.hide(); runCatching { firstResult.requestFocus() } } }
+    AppList("Search", if (query.isBlank()) "all apps" else "${results.size} found", results, onOpen, onMenu, focusList = false, firstFocus = firstResult) {
         Box(
             Modifier.padding(start = 48.dp, top = 14.dp).width(330.dp).height(30.dp).clip(RoundedCornerShape(15.dp)).background(Glass)
                 .border(if (focused) 1.5.dp else 0.5.dp, if (focused) Color.White else GlassEdge, RoundedCornerShape(15.dp)),
@@ -617,8 +634,20 @@ private fun SearchScreen(apps: List<AppEntry>, onOpen: (AppEntry) -> Unit, onMen
                     if (query.isEmpty()) BasicText("Type an app name", style = text(11f, color = Muted))
                     BasicTextField(
                         query, { query = it },
-                        Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused },
+                        Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent { k ->
+                                // Many TV remotes count as a keyboard, so the field would keep Down and OK for
+                                // itself: Down goes to the results, OK brings the on-screen keyboard back.
+                                val e = k.nativeKeyEvent
+                                when (e.keyCode) {
+                                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN) toResults(); true }
+                                    KeyEvent.KEYCODE_DPAD_CENTER -> { if (e.action == KeyEvent.ACTION_UP) keyboard?.show(); true }
+                                    else -> false
+                                }
+                            },
                         textStyle = text(11f), singleLine = true, cursorBrush = SolidColor(Text),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { toResults() }),   // the keyboard's Search key
                     )
                 }
             }
@@ -644,6 +673,366 @@ private fun NotesEditor(note: String, onChange: (String) -> Unit) {
         )
     }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() }; keyboard?.show() }
+}
+
+// ---- Settings & Sources panel ----------------------------------------------------------------------
+
+private val PanelFill = Brush.verticalGradient(listOf(Color(0xF2182142), Color(0xF20E1430)))
+private val PanelInner = 272.dp   // the panel is 300 wide with 14 of padding
+/** The TV apps that play the inputs: MediaTek/MStar TVs, then Google's Live Channels and AOSP's. */
+private val TvApps = listOf("com.mediatek.wwtv.tvcenter", "com.google.android.tv", "com.android.tv")
+
+/**
+ * Quick settings in the top-right corner, shown by PanelActivity over whatever is on screen: shortcuts
+ * into the TV's settings and the volume, plus a Sources page that switches inputs. Back from Sources
+ * returns to Settings when that's where it was opened from; otherwise Back closes the panel.
+ */
+@Composable
+fun PanelScreen(page: String, opened: Int, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val accent = remember { (Backdrop.entries.firstOrNull { it.name == Apps.backdrop(context) } ?: Backdrop.Bloom).swatch }
+    key(page, opened) {
+        var current by remember { mutableStateOf(page) }
+        var fromSettings by remember { mutableStateOf(false) }
+        BackHandler { if (current != PanelActivity.SETTINGS && fromSettings) current = PanelActivity.SETTINGS else onClose() }
+        val go: (Intent) -> Unit = { intent -> if (open(context, intent)) onClose() }
+        Box(Modifier.fillMaxSize().padding(top = 74.dp, end = 48.dp), contentAlignment = Alignment.TopEnd) {
+            Column(
+                Modifier.width(PanelInner + 28.dp).clip(RoundedCornerShape(12.dp)).background(PanelFill)
+                    .border(0.5.dp, GlassEdge, RoundedCornerShape(12.dp))
+                    .drawBehind { drawRect(Brush.verticalGradient(0f to Sheen, 0.25f to Color.Transparent)) }
+                    .padding(14.dp),
+            ) {
+                when (current) {
+                    PanelActivity.SOURCES -> SourcesPage(go)
+                    PanelActivity.NETWORK -> NetworkPage(accent, go)
+                    else -> SettingsPage(accent, go, onPage = { fromSettings = true; current = it })
+                }
+            }
+        }
+    }
+}
+
+private class Shortcut(val icon: Int, val label: String, val action: () -> Unit)
+
+@Composable
+private fun SettingsPage(accent: Color, go: (Intent) -> Unit, onPage: (String) -> Unit) {
+    val context = LocalContext.current
+    val now = rememberNow(0)
+    val network = remember { Network.kind(context) }
+    val netIcon = if (network == Network.Kind.Ethernet) R.drawable.pk_ethernet else R.drawable.pk_wifi
+    val name = remember { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: "Android TV" }
+    val first = remember { FocusRequester() }
+    Row(verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            BasicText("Settings", style = text(20f, FontWeight.Light))
+            BasicText(format("EEEE, d MMMM", now), style = text(10f, color = Muted))
+        }
+        Row(Modifier.padding(bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(netIcon), null, Modifier.size(11.dp), colorFilter = ColorFilter.tint(Muted))
+            BasicText(network.label, Modifier.padding(start = 5.dp), style = text(10f, color = Muted))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    val shortcuts = listOf(
+        Shortcut(R.drawable.pk_source, "Sources") { onPage(PanelActivity.SOURCES) },
+        Shortcut(netIcon, "Network") { onPage(PanelActivity.NETWORK) },
+        Shortcut(R.drawable.pk_picture, "Picture & sound") { go(Intent(Settings.ACTION_SOUND_SETTINGS)) },   // the TV's Display & Sound page
+        Shortcut(R.drawable.pk_apps, "Apps") { go(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) },
+        Shortcut(R.drawable.pk_folder, "Storage") { go(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
+        Shortcut(R.drawable.pk_info, "About") { go(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) },
+    )
+    val tileW = (PanelInner - 14.dp) / 3
+    for (row in shortcuts.chunked(3)) {
+        Row(Modifier.padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            for (s in row) {
+                val sourcesTile = s === shortcuts[0]   // the panel's main job, in the accent colour
+                GlassBox(
+                    tileW, 62.dp, if (sourcesTile) Modifier.focusRequester(first) else Modifier, s.action, corner = 8.dp,
+                    background = if (sourcesTile) Brush.linearGradient(listOf(accent.copy(alpha = .6f), accent.copy(alpha = .32f)), Offset.Zero, Offset.Infinite) else SolidColor(Glass),
+                    focusScale = 1.05f,
+                ) {
+                    Image(painterResource(s.icon), null, Modifier.align(Alignment.TopStart).padding(start = 9.dp, top = 9.dp).size(16.dp), colorFilter = ColorFilter.tint(Text))
+                    BasicText(s.label, Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 6.dp, bottom = 7.dp), style = text(10f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(5.dp))
+    VolumeRow(accent)
+    Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(0.5.dp).background(GlassEdge))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            BasicText(name, style = text(10.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText("Vitrine", style = text(8.5f, color = Muted))
+        }
+        GlassBox(100.dp, 26.dp, Modifier, { go(Intent(Settings.ACTION_SETTINGS)) }, corner = 13.dp, focusScale = 1.05f) {
+            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.pk_gear), null, Modifier.size(11.dp), colorFilter = ColorFilter.tint(Text))
+                BasicText("All settings", Modifier.padding(start = 5.dp), style = text(10f))
+            }
+        }
+    }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+}
+
+/** Left and Right step the volume, OK mutes. Re-read every second, so the remote's own volume keys show too. */
+@Composable
+private fun VolumeRow(accent: Color) {
+    val context = LocalContext.current
+    var level by remember { mutableStateOf(Volume.read(context)) }
+    LaunchedEffect(Unit) { while (true) { delay(1_000); level = Volume.read(context) } }
+    val steps = Modifier.onKeyEvent { k ->
+        val up = when (k.nativeKeyEvent.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> false
+            KeyEvent.KEYCODE_DPAD_RIGHT -> true
+            else -> return@onKeyEvent false
+        }
+        if (k.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) { Volume.step(context, up); level = Volume.read(context) }
+        true
+    }
+    GlassBox(PanelInner, 38.dp, steps, { Volume.toggleMute(context); level = Volume.read(context) }, corner = 8.dp, focusScale = 1.03f) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(if (level.muted) R.drawable.pk_volume_off else R.drawable.pk_volume), "Volume", Modifier.size(15.dp), colorFilter = ColorFilter.tint(Text))
+            val fraction = if (level.muted || level.max == 0) 0f else level.value / level.max.toFloat()
+            Box(Modifier.padding(horizontal = 10.dp).weight(1f).height(4.dp).background(Color(0x29FFFFFF), RoundedCornerShape(2.dp))) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent, RoundedCornerShape(2.dp)))
+            }
+            BasicText(if (level.muted) "Muted" else "${level.value}", Modifier.widthIn(min = 24.dp), style = text(10.5f).copy(textAlign = TextAlign.End))
+        }
+    }
+    BasicText("Left / Right: volume  ·  OK: mute", Modifier.padding(start = 2.dp, top = 5.dp), style = text(8.5f, color = Muted))
+}
+
+/**
+ * Network: the current connection, a Wi-Fi switch and the networks nearby. OK joins one (asking for its
+ * password first when it's new); holding OK forgets a saved one. Anything else is under Advanced, the
+ * TV's own page. Re-read every 1.5 s while open.
+ */
+@Composable
+private fun NetworkPage(accent: Color, go: (Intent) -> Unit) {
+    val context = LocalContext.current
+    val advanced = Intent(Settings.ACTION_WIFI_SETTINGS)
+    var wifiOn by remember { mutableStateOf(Wifi.enabled(context)) }
+    var canList by remember { mutableStateOf(Wifi.canList(context)) }
+    var nearby by remember { mutableStateOf(Wifi.nearby(context)) }
+    var kind by remember { mutableStateOf(Network.kind(context)) }
+    var ip by remember { mutableStateOf(Network.ip(context)) }
+    var joining by remember { mutableStateOf<Wifi.Nearby?>(null) }   // asking for this network's password
+    var pending by remember { mutableStateOf<Pair<Wifi.Nearby, Wifi.Attempt>?>(null) }
+    var pendingSince by remember { mutableLongStateOf(0L) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val first = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        var tick = 0
+        while (true) {
+            wifiOn = Wifi.enabled(context)
+            canList = Wifi.canList(context)
+            if (canList && tick % 20 == 0) Wifi.scan(context)   // every 30 s; Android throttles more than that
+            nearby = if (wifiOn && canList) Wifi.nearby(context) else emptyList()
+            kind = Network.kind(context)
+            ip = Network.ip(context)
+            pending?.let { (net, attempt) ->
+                if (Wifi.connectedSsid(context) == net.ssid) { message = "Connected to ${net.ssid}"; pending = null }
+                else if (System.currentTimeMillis() - pendingSince > 25_000) {
+                    Wifi.forget(context, attempt)
+                    message = "Couldn't connect to ${net.ssid}." + if (attempt.added) " Check the password and try again." else ""
+                    pending = null
+                }
+            }
+            tick++
+            delay(1_500)
+        }
+    }
+
+    fun join(net: Wifi.Nearby, password: String?) {
+        joining = null
+        val attempt = Wifi.connect(context, net, password)
+        if (attempt == null) { go(advanced); return }   // saved by the TV's own settings, or a work network: only they can
+        pending = net to attempt
+        pendingSince = System.currentTimeMillis()
+        message = "Connecting to ${net.ssid}…"
+    }
+
+    joining?.let { net ->
+        BackHandler { joining = null }
+        PasswordPage(net, accent, onJoin = { join(net, it) })
+        return
+    }
+
+    BasicText("Network", style = text(20f, FontWeight.Light))
+    val wifiName = Wifi.connectedSsid(context)
+    BasicText(
+        when (kind) {
+            Network.Kind.Ethernet -> "Ethernet" + (ip?.let { " · $it" } ?: "")
+            Network.Kind.Wifi -> "Wi-Fi" + (wifiName?.let { " · $it" } ?: "") + (ip?.let { " · $it" } ?: "")
+            Network.Kind.Offline -> "Not connected"
+        },
+        style = text(10f, color = Muted), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(10.dp))
+    GlassBox(PanelInner, 38.dp, Modifier.focusRequester(first), { Wifi.setEnabled(context, !wifiOn); wifiOn = !wifiOn }, corner = 8.dp, focusScale = 1.03f) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.pk_wifi), null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(Text))
+            BasicText("Wi-Fi", Modifier.padding(start = 10.dp).weight(1f), style = text(12f))
+            Toggle(wifiOn, accent)
+        }
+    }
+    message?.let { BasicText(it, Modifier.padding(start = 2.dp, top = 6.dp), style = text(9.5f, color = Muted), maxLines = 2) }
+    if (wifiOn && !canList) {
+        // No scan results without location: joining a network is left to the TV's own list
+        GlassBox(PanelInner, 38.dp, Modifier.padding(top = 8.dp), { go(advanced) }, corner = 8.dp, focusScale = 1.03f) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Bars(3)
+                BasicText("Choose a network", Modifier.padding(start = 10.dp).weight(1f), style = text(12f))
+                Image(painterResource(R.drawable.pk_chevron), null, Modifier.size(10.dp), colorFilter = ColorFilter.tint(Muted))
+            }
+        }
+        BasicText("Opens the TV's Wi-Fi list to pick or join one", Modifier.padding(start = 2.dp, top = 5.dp), style = text(8.5f, color = Muted))
+    } else if (wifiOn) {
+        BasicText("Nearby networks", Modifier.padding(start = 2.dp, top = 10.dp, bottom = 4.dp), style = text(9.5f, color = Muted))
+        if (nearby.isEmpty()) BasicText("Looking for networks…", Modifier.padding(start = 2.dp, bottom = 4.dp), style = text(10.5f, color = Muted))
+        Column(Modifier.heightIn(max = 206.dp).verticalScroll(rememberScrollState()).padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (net in nearby) {
+                val busy = pending?.first?.ssid == net.ssid
+                val status = when {
+                    net.connected -> "Connected · ${net.band}"
+                    busy -> "Connecting…"
+                    net.saved -> "Saved"
+                    else -> null
+                }
+                GlassBox(
+                    PanelInner, 36.dp, Modifier,
+                    onClick = {
+                        when {
+                            net.connected || busy -> {}
+                            net.security == Wifi.Security.Enterprise -> go(advanced)
+                            net.saved || net.security == Wifi.Security.Open -> join(net, null)
+                            else -> { message = null; joining = net }
+                        }
+                    },
+                    onLongClick = { if (net.saved) { if (Wifi.forget(context, net.ssid)) message = "Forgot ${net.ssid}" else go(advanced) } },
+                    corner = 8.dp, background = SolidColor(Color.Transparent), focusBackground = SolidColor(Glass), sheen = false, focusScale = 1.03f,
+                ) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Bars(net.level)
+                        BasicText(net.ssid, Modifier.padding(start = 10.dp).weight(1f), style = text(11.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (status != null) BasicText(status, Modifier.padding(start = 6.dp), style = text(9f, color = Muted), maxLines = 1)
+                        if (net.security != Wifi.Security.Open) Image(painterResource(R.drawable.pk_lock), "Secured", Modifier.padding(start = 6.dp).size(10.dp), colorFilter = ColorFilter.tint(Muted))
+                    }
+                }
+            }
+        }
+    } else BasicText("Wi-Fi is off", Modifier.padding(start = 2.dp, top = 10.dp), style = text(10.5f, color = Muted))
+    Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(0.5.dp).background(GlassEdge))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BasicText(if (canList && wifiOn) "Hold OK on a saved network to forget it" else "Proxy, IP settings and more", Modifier.weight(1f), style = text(8.5f, color = Muted), maxLines = 2)
+        GlassBox(92.dp, 26.dp, Modifier, { go(advanced) }, corner = 13.dp, focusScale = 1.05f) {
+            BasicText("Advanced", Modifier.align(Alignment.Center), style = text(10f))
+        }
+    }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+}
+
+/** A new network's password, typed with the on-screen keyboard; hidden unless Show is on. */
+@Composable
+private fun PasswordPage(net: Wifi.Nearby, accent: Color, onJoin: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val ready = password.length >= if (net.security == Wifi.Security.Wep) 5 else 8
+    BasicText(net.ssid, style = text(20f, FontWeight.Light), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BasicText("Enter the Wi-Fi password", style = text(10f, color = Muted))
+    Spacer(Modifier.height(12.dp))
+    BasicTextField(
+        password, { password = it },
+        Modifier.width(PanelInner).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Glass)
+            .border(if (focused) 1.5.dp else 0.5.dp, if (focused) Color.White else GlassEdge, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp).focusRequester(field).onFocusChanged { focused = it.isFocused },
+        textStyle = text(13f), singleLine = true, cursorBrush = SolidColor(Text),
+        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (ready) onJoin(password) }),
+    )
+    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        GlassBox(84.dp, 30.dp, Modifier, { show = !show }, corner = 15.dp, focusScale = 1.05f) {
+            BasicText(if (show) "Hide" else "Show", Modifier.align(Alignment.Center), style = text(10.5f))
+        }
+        GlassBox(
+            (PanelInner - 91.dp), 30.dp, Modifier, { if (ready) onJoin(password) }, corner = 15.dp, focusScale = 1.04f,
+            background = if (ready) SolidColor(accent) else SolidColor(Glass),
+        ) {
+            BasicText("Connect", Modifier.align(Alignment.Center), style = text(11f, color = if (ready) Text else Muted))
+        }
+    }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { field.requestFocus() }; keyboard?.show() }
+}
+
+/** A switch: accent-filled with the knob on the right when on, an outline when off. */
+@Composable
+private fun Toggle(on: Boolean, accent: Color) {
+    Box(Modifier.size(34.dp, 18.dp).clip(CircleShape).background(if (on) accent else Color.Transparent).border(1.dp, if (on) accent else Muted, CircleShape)) {
+        Box(Modifier.align(if (on) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 4.dp).size(10.dp).background(if (on) Color.White else Muted, CircleShape))
+    }
+}
+
+/** Wi-Fi signal as four rising bars; [level] is 0-3. */
+@Composable
+private fun Bars(level: Int) {
+    Row(Modifier.size(16.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.Bottom) {
+        for (i in 0..3) Box(Modifier.width(2.5.dp).height((3 + i * 3).dp).background(if (i <= level) Text else Color(0x40FFFFFF), RoundedCornerShape(1.dp)))
+    }
+}
+
+private fun Sources.Kind.icon() = when (this) {
+    Sources.Kind.Tuner -> R.drawable.pk_antenna
+    Sources.Kind.Hdmi -> R.drawable.pk_hdmi
+    Sources.Kind.Av -> R.drawable.pk_av
+    Sources.Kind.Other -> R.drawable.pk_source
+}
+
+/** The TV's inputs; OK switches to one (the TV app opens on it). Unplugged ones are dimmed but still selectable. */
+@Composable
+private fun SourcesPage(go: (Intent) -> Unit) {
+    val context = LocalContext.current
+    val sources = remember { Sources.load(context) }
+    val first = remember { FocusRequester() }
+    BasicText("Sources", style = text(20f, FontWeight.Light))
+    BasicText("Choose what the TV shows", style = text(10f, color = Muted))
+    Spacer(Modifier.height(10.dp))
+    if (sources.isEmpty()) {
+        BasicText("This TV didn't list any inputs.", Modifier.padding(bottom = 10.dp), style = text(11f, color = Muted))
+        GlassBox(PanelInner, 36.dp, Modifier.focusRequester(first), { TvApps.firstNotNullOfOrNull { context.packageManager.getLaunchIntentForPackage(it) }?.let(go) }, corner = 8.dp) {
+            BasicText("Open the TV app", Modifier.align(Alignment.Center), style = text(11f))
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        sources.forEachIndexed { i, source ->
+            val status = source.device ?: when {
+                source.kind == Sources.Kind.Tuner -> null
+                source.state == TvInputManager.INPUT_STATE_CONNECTED -> "Connected"
+                source.state == TvInputManager.INPUT_STATE_CONNECTED_STANDBY -> "Standby"
+                else -> "Nothing plugged in"
+            }
+            GlassBox(
+                PanelInner, 40.dp, if (i == 0) Modifier.focusRequester(first) else Modifier, { go(source.intent) },
+                corner = 8.dp, background = SolidColor(Color.Transparent), focusBackground = SolidColor(Glass), sheen = false, focusScale = 1.03f,
+            ) {
+                val unplugged = source.state == TvInputManager.INPUT_STATE_DISCONNECTED
+                Row(Modifier.fillMaxSize().padding(horizontal = 8.dp).graphicsLayer { alpha = if (unplugged) 0.5f else 1f }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(26.dp).background(Glass, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                        Image(painterResource(source.kind.icon()), null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(Text))
+                    }
+                    BasicText(source.label, Modifier.padding(start = 10.dp).weight(1f), style = text(12f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (status != null) BasicText(status, style = text(9.5f, color = Muted), maxLines = 1)
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
 }
 
 // ---- Building blocks -------------------------------------------------------------------------------

@@ -4,6 +4,13 @@
 
     <!-- Lets the long-press "Uninstall" option open Android's own uninstall confirmation. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Settings panel: Wi-Fi or Ethernet. Reads the connection state only; there's still no INTERNET permission. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Settings panel, Network page: Wi-Fi on/off, nearby networks, joining one. Nearby networks need location
+         permission and the TV's location setting on; without them the page links to the TV's own Wi-Fi list. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -53,6 +60,32 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Settings and Sources panel, over whatever is on screen. Its own task (empty affinity), so opening
+             it from another app doesn't bring the launcher up behind it. -->
+        <activity
+            android:name=".PanelActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:screenOrientation="landscape"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Panel"
+            android:windowSoftInputMode="adjustNothing" />
+
+        <!-- Remote's Settings and Input keys open the panel (see RemoteKeysService). Off until enabled. -->
+        <service
+            android:name=".RemoteKeysService"
+            android:exported="true"
+            android:label="Vitrine remote keys"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/remote_keys" />
+        </service>
 
         <!-- Brings Vitrine up whenever the stock launcher opens (see HomeRedirectService). -->
         <service

@@ -13,7 +13,9 @@ android {
     defaultConfig {
         applicationId = "io.github.qbh21.vitrine"
         minSdk = 30
-        targetSdk = 30   // Android 11, the most common Android TV version on budget sets
+        // Runs on Android 11+, but targets Android 9: the panel's Network page switches Wi-Fi and joins networks
+        // with WifiManager calls Android only allows apps targeting 9 or lower.
+        targetSdk = 28
         versionCode = 1
         versionName = "1.0"
     }

@@ -1,3 +1,4 @@
 <resources>
     <string name="home_redirect_description">Opens Vitrine whenever the TV goes to its home screen. It only sees when the stock launcher opens and can\'t read anything on screen.</string>
+    <string name="remote_keys_description">Makes the remote\'s Settings and Input buttons open Vitrine\'s own Settings and Sources panel. It only sees those two key presses and can\'t read anything on screen. Turn it off to get the TV\'s own menus back.</string>
 </resources>
